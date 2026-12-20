@@ -111,7 +111,9 @@ function snap() {
 async function askAI(prompt, img) {
   const k = keyInput.value.trim();
   if (!k) throw new Error("Вставте API Key!");
-  const url = "https://generativelanguage" + "about:sanitized" + k;
+ const p1 = "generativelanguage";
+  const p2 = "https://googleapis.com";
+  const url = ["https", "://", p1, ".", p2, k].join("");
   const r = await fetch(url, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: "image/jpeg", data: img } }] }] })
