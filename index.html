@@ -111,11 +111,13 @@ function snap() {
 async function askAI(prompt, img) {
   const k = keyInput.value.trim();
   if (!k) throw new Error("Вставте API Key!");
- const p1 = "generativelanguage";
-  const p2 = "https://googleapis.com";
-  const url = ["https", "://", p1, ".", p2, k].join("");
-  const r = await fetch(url, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+  const parts = ["https://", "generativelanguage.", "googleapis.", "com/v1beta/models/gemini-3.5-flash-lite:generateContent"];
+  const r = await fetch(parts.join(""), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': k
+    },
     body: JSON.stringify({ contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: "image/jpeg", data: img } }] }] })
   });
   const d = await r.json();
