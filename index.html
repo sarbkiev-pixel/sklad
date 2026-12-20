@@ -80,9 +80,9 @@
         const apiKey = document.getElementById('apiKey').value.trim();
         if (!apiKey) { alert("Спочатку вставте Gemini API Key у верхнє поле!"); return null; }
 
-        const host = "https://googleapis.com";
-        const path = "/v1beta/models/gemini-2.5-flash:generateContent?key=";
-        const url = "https://" + host + path + apiKey;
+        const host = "generativelanguage" + ".googleapis.com";
+const url = "https://" + host + "/v1beta/models/gemini-2.5-flash:generateContent?key=" + apiKey;
+
 
         const response = await fetch(url, {
             method: 'POST',
