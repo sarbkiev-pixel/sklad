@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ШІ-Контроль складу</title>
+    <style>
+        body { font-family: sans-serif; margin: 0; padding: 15px; background: #121212; color: #fff; }
+        video { width: 100%; max-height: 40vh; object-fit: cover; border-radius: 12px; border: 2px solid #444; background: #000; }
+        .controls { display: flex; gap: 10px; margin: 12px 0; }
+        button { flex: 1; padding: 14px; font-size: 16px; font-weight: bold; border: none; border-radius: 8px; cursor: pointer; }
+        #btnScanOrder { background: #2563eb; color: white; }
+        #btnTogglePick { background: #16a34a; color: white; }
+        #btnTogglePick.active { background: #dc2626; }
+        input { width: 100%; padding: 10px; margin-bottom: 10px; border-radius: 8px; border: 1px solid #444; background: #222; color: #fff; box-sizing: border-box; }
+        .status { padding: 12px; border-radius: 8px; background: #1e293b; margin-bottom: 12px; font-weight: bold; }
+        .error { background: #7f1d1d !important; border: 2px solid #ef4444; }
+        .success { background: #14532d !important; border: 2px solid #22c55e; }
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 14px; }
+        th, td { border-bottom: 1px solid #333; padding: 8px; text-align: left; }
+        .done { color: #4ade80; text-decoration: line-through; }
+    </style>
+</head>
+<body>
+
+    <h3>📦 ШІ-Контроль складу</h3>
+    <input type="password" id="apiKey" placeholder="Вставте ваш Gemini API Key">
+    <video id="video" autoplay playsinline></video>
+    <canvas id="canvas" style="display:none;"></canvas>
+
+    <div class="controls">
+        <button id="btnScanOrder">1. Зчитати накладну</button>
+        <button id="btnTogglePick" disabled>2. Старт контролю</button>
+    </div>
+
+    <div id="statusBox" class="status">Очікування накладної...</div>
+    <div id="clientInfo" style="margin-bottom: 10px; color: #94a3b8;"></div>
+
+    <table>
+        <thead>
+            <tr>
+                <th>Позиція</th>
+                <th>Треба</th>
+                <th>Зібрано</th>
+            </tr>
+        </thead>
+        <tbody id="orderTable"></tbody>
+    </table>
+
+<script>
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const statusBox = document.getElementById('statusBox');
+    const orderTable = document.getElementById('orderTable');
+    const btnScanOrder = document.getElementById('btnScanOrder');
+    const btnTogglePick = document.getElementById('btnTogglePick');
+
+    let orderData = null;
+    let pickingInterval = null;
+    let isPicking = false;
+
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } } })
+        .then(stream => { video.srcObject = stream; })
+        .catch(err => { statusBox.innerText = "Помилка камери: " + err.message; });
+
+    function speak(text) {
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = 'uk-UA';
+        window.speechSynthesis.speak(utterance);
+    }
+
+    function captureFrame() {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        canvas.getContext('2d').drawImage(video, 0, 0);
+        return canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
+    }
+
+    async function callGemini(prompt, base64Image) {
+        const apiKey = document.getElementById('apiKey').value.trim();
+        if (!apiKey) { alert("Спочатку вставте Gemini API Key у верхнє поле!"); return null; }
+
+        const host = "https://googleapis.com";
+        const path = "/v1beta/models/gemini-2.5-flash:generateContent?key=";
+        const url = "https://" + host + path + apiKey;
+
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                contents: [{
+                    parts: [
+                        { text: prompt },
+                        { inline_data: { mime_type: "image/jpeg", data: base64Image } }
+                    ]
+                }],
+                generationConfig: { response_mime_type: "application/json" }
+            })
+        });
+        const data = await response.json();
+        return JSON.parse(data.candidates[0].content.parts[0].text);
+    }
+
+    function renderTable() {
+        orderTable.innerHTML = '';
+        orderData.items.forEach(item => {
+            const isDone = item.picked >= item.qty;
+            orderTable.innerHTML += `
+                <tr class="${isDone ? 'done' : ''}">
+                    <td>${item.name}</td>
+                    <td>${item.qty}</td>
+                    <td><b>${item.picked}</b></td>
+                </tr>`;
+        });
+    }
+
+    btnScanOrder.onclick = async () => {
+        statusBox.innerText = "⏳ Читаю паперову накладну...";
+        const img = captureFrame();
+        const prompt = `Прочитай паперову накладну на фото. Поверни JSON: {"client": "Клієнт та адреса", "items": [{"name": "Назва товару і тара", "qty": число, "picked": 0}]}`;
+        
+        try {
+            orderData = await callGemini(prompt, img);
+            if (!orderData) return;
+            document.getElementById('clientInfo').innerText = "Клієнт: " + orderData.client;
+            renderTable();
+            statusBox.innerText = "✅ Накладну зчитано. Натисніть 'Старт контролю'.";
+            btnTogglePick.disabled = false;
+            speak("Накладну прийнято.");
+        } catch (e) {
+            statusBox.innerText = "❌ Не вдалося прочитати. Піднесіть ближче і натисніть ще раз.";
+        }
+    };
+
+    btnTogglePick.onclick = () => {
+        isPicking = !isPicking;
+        if (isPicking) {
+            btnTogglePick.innerText = "⏹ Зупинити";
+            btnTogglePick.classList.add('active');
+            statusBox.innerText = "👀 Слідкую за збиранням...";
+            pickingInterval = setInterval(checkPickingFrame, 3500);
+        } else {
+            btnTogglePick.innerText = "2. Старт контролю";
+            btnTogglePick.classList.remove('active');
+            clearInterval(pickingInterval);
+            statusBox.innerText = "⏸ Пауза.";
+        }
+    };
+
+    async function checkPickingFrame() {
+        if (!orderData) return;
+        const img = captureFrame();
+        const prompt = `Замовлення: ${JSON.stringify(orderData.items)}.
+        Подивись на фото з камери (коробки з маркуванням або пляшки вина).
+        Якщо бачиш товар із замовлення, порахуй скільки його в кадрі. Якщо товар не зі списку — це пересорт.
+        Поверни JSON: {"status": "ok" | "wrong_item" | "nothing", "detected_name": "назва", "count_in_frame": число, "message": "коротка фраза українською"}`;
+
+        try {
+            const res = await callGemini(prompt, img);
+            statusBox.className = 'status';
+            if (res.status === 'wrong_item') {
+                statusBox.classList.add('error');
+                statusBox.innerText = "🚨 ПОМИЛКА: " + res.message;
+                speak("Увага! Пересорт. " + res.message);
+            } else if (res.status === 'ok') {
+                statusBox.classList.add('success');
+                statusBox.innerText = "✅ " + res.message;
+                const found = orderData.items.find(i => res.detected_name.toLowerCase().includes(i.name.toLowerCase().slice(0, 10)));
+                if (found && res.count_in_frame > found.picked) {
+                    found.picked = res.count_in_frame;
+                    renderTable();
+                    speak(res.message);
+                }
+            }
+        } catch (e) { console.error(e); }
+    }
+</script>
+</body>
+</html>
