@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ШІ-Контроль складу (Вино)</title>
+    <title>ШІ-Контроль складу</title>
     <style>
         body { font-family: sans-serif; margin: 0; padding: 12px; background: #121212; color: #fff; }
         video { width: 100%; max-height: 42vh; object-fit: cover; border-radius: 12px; border: 2px solid #444; background: #000; }
@@ -11,7 +11,7 @@
         .mode-switch { display: flex; gap: 6px; margin-bottom: 10px; background: #1e293b; padding: 5px; border-radius: 10px; }
         .mode-btn { flex: 1; padding: 10px; font-size: 13px; font-weight: bold; border: none; border-radius: 7px; cursor: pointer; background: transparent; color: #94a3b8; }
         .mode-btn.selected { background: #3b82f6; color: #fff; }
-        .controls { display: flex; gap: 8px; margin-bottom: 10px; }
+        .controls { display: flex; gap: 8px; margin: 10px 0; }
         button.action { flex: 1; padding: 14px; font-size: 15px; font-weight: bold; border: none; border-radius: 8px; cursor: pointer; }
         #btnScanOrder { background: #2563eb; color: white; }
         #btnTogglePick { background: #16a34a; color: white; }
@@ -35,7 +35,7 @@
         <button class="mode-btn" id="modeTable" onclick="setMode('table')">2️⃣ Весь стіл (купа)</button>
     </div>
 
-    <video id="video" autoplay playsinline></video>
+    <video id="video" autoplay playsinline muted></video>
     <canvas id="canvas" style="display:none;"></canvas>
 
     <div class="controls">
@@ -43,7 +43,7 @@
         <button class="action" id="btnTogglePick" disabled>▶️ Старт контролю</button>
     </div>
 
-    <div id="statusBox" class="status">Наведіть камеру на накладну і натисніть «Зчитати».</div>
+    <div id="statusBox" class="status">Запуск камери...</div>
     <div id="clientInfo" style="margin-bottom: 8px; color: #94a3b8; font-size: 13px;"></div>
 
     <table>
@@ -67,20 +67,30 @@
     const btnTogglePick = document.getElementById('btnTogglePick');
     const apiKeyInput = document.getElementById('apiKey');
 
-    // Автозбереження ключа в пам'яті браузера
     apiKeyInput.value = localStorage.getItem('gemini_key') || '';
     apiKeyInput.oninput = () => localStorage.setItem('gemini_key', apiKeyInput.value.trim());
 
-    let currentMode = 'stream'; // 'stream' = поштучно, 'table' = весь стіл
+    let currentMode = 'stream';
     let orderData = null;
     let pickingInterval = null;
     let isPicking = false;
     let isProcessing = false;
     let cooldownUntil = 0;
 
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1920 } } })
-        .then(stream => { video.srcObject = stream; })
-        .catch(err => { statusBox.innerText = "Помилка камери: " + err.message; });
+    async function startCamera() {
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: "environment", width: { ideal: 1280 } },
+                audio: false
+            });
+            video.srcObject = stream;
+            statusBox.innerText = "Камера готова. Наведіть на накладну і натисніть «Зчитати».";
+        } catch (err) {
+            statusBox.classList.add('error');
+            statusBox.innerText = "Помилка камери: " + err.message + ". Перевірте дозволи браузера.";
+        }
+    }
+    startCamera();
 
     function setMode(mode) {
         currentMode = mode;
@@ -90,7 +100,6 @@
         btnTogglePick.innerText = mode === 'stream' ? "▶️ Старт (поштучно)" : "📸 Перевірити стіл";
     }
 
-    // Звуковий сигнал як на касі
     function beep(freq = 880, duration = 150) {
         try {
             const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -110,10 +119,10 @@
     }
 
     function captureFrame() {
-        canvas.width = video.videoWidth;
-        canvas.height = video.videoHeight;
+        canvas.width = video.videoWidth || 1280;
+        canvas.height = video.videoHeight || 720;
         canvas.getContext('2d').drawImage(video, 0, 0);
-        return canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
+        return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
     }
 
     async function callGemini(prompt, base64Image) {
@@ -165,21 +174,19 @@
         renderTable();
     }
 
-    // Зчитування накладної
     btnScanOrder.onclick = async () => {
         if (isPicking) stopPicking();
         statusBox.className = 'status';
         statusBox.innerText = "⏳ Читаю паперову накладну...";
         const img = captureFrame();
-        const prompt = `Прочитай накладну на фото. Зверни увагу на одиниці виміру (коробки/ящики чи пляшки). 
-        Поверни ТІЛЬКИ валідний JSON: {"client": "Назва та адреса клієнта", "items": [{"name": "Повна назва вина + тара (напр. коробка або пляшка)", "qty": число, "picked": 0}]}`;
+        const prompt = `Прочитай накладну на фото. Зверни увагу на одиниці виміру (коробки/ящики чи пляшки). Поверни ТІЛЬКИ валідний JSON: {"client": "Назва та адреса клієнта", "items": [{"name": "Повна назва вина + тара", "qty": 1, "picked": 0}]}`;
         
         try {
             orderData = await callGemini(prompt, img);
             document.getElementById('clientInfo').innerText = "Клієнт: " + (orderData.client || "Не вказано");
             renderTable();
             statusBox.classList.add('success');
-            statusBox.innerText = "✅ Накладну зчитано! Оберіть режим зверху і почніть контроль.";
+            statusBox.innerText = "✅ Накладну зчитано! Оберіть режим і почніть контроль.";
             btnTogglePick.disabled = false;
             speak("Накладну прийнято.");
         } catch (e) {
@@ -195,13 +202,11 @@
         btnTogglePick.innerText = currentMode === 'stream' ? "▶️ Старт (поштучно)" : "📸 Перевірити стіл";
     }
 
-    // Запуск контролю (залежно від обраного режиму)
     btnTogglePick.onclick = () => {
         if (currentMode === 'table') {
             checkWholeTable();
             return;
         }
-
         if (isPicking) {
             stopPicking();
             statusBox.innerText = "⏸ Поштучний контроль зупинено.";
@@ -214,12 +219,8 @@
         }
     };
 
-    // РЕЖИМ 1: Поштучне додавання (+1 як на касі)
     async function checkSingleItemFrame() {
         if (!orderData || isProcessing || Date.now() < cooldownUntil) return;
         isProcessing = true;
         const img = captureFrame();
 
-        const prompt = `Список замовлення: ${JSON.stringify(orderData.items)}.
-        Комірник підносить до камери ОДИН об'єкт (коробку з маркуванням або пляшку вина).
-        Якщо в кадрі немає товару (лише підлога/стіл/руки) — поверни status: "nothing".
